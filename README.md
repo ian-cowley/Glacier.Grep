@@ -3,11 +3,12 @@
 # Glacier.Grep
 
 [![CI](https://github.com/ian-cowley/Glacier.Grep/actions/workflows/dotnet.yml/badge.svg)](https://github.com/ian-cowley/Glacier.Grep/actions/workflows/dotnet.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![.NET 10](https://img.shields.io/badge/.NET-10.0-purple.svg)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
+![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)
 ![NativeAOT](https://img.shields.io/badge/NativeAOT-Compatible-brightgreen.svg)
+[![Website](https://img.shields.io/badge/Website-glaciersoftware.dev-06b6d4.svg)](https://glaciersoftware.dev/)
 
-`Glacier.Grep` is a .NET 10 file search library, CLI tool, and Native AOT Model Context Protocol (MCP) server. It traverses directories while pruning `.gitignore`, `.ignore`, and `.rgignore` rules, selects buffered or memory-mapped I/O by file size, and accelerates literal, wildcard, and non-backtracking regex matching using UTF-8 byte spans and SIMD instructions.
+`Glacier.Grep` is a .NET 10+ file search library, CLI tool, and Native AOT Model Context Protocol (MCP) server. It traverses directories while pruning `.gitignore`, `.ignore`, and `.rgignore` rules, selects buffered or memory-mapped I/O by file size, and accelerates literal, wildcard, and non-backtracking regex matching using UTF-8 byte spans and SIMD instructions.
 
 ---
 
