@@ -21,7 +21,7 @@ When invoked with **no arguments** or with `--mcp`, `Glacier.Grep.Host` starts i
 | :--- | :--- | :--- | :--- | :--- |
 | `-d` | `--dir` | `<path>` | Current directory | Root directory to search |
 | `-r` | `--regex` | *(flag)* | `false` | Interpret `<query>` as a regular expression |
-| `-s` | `--sensitive` | *(flag)* | `false` | Perform case-sensitive matching (default is case-insensitive) |
+| `-s` | `--sensitive` | *(flag)* | `false` | Run case-sensitive matching (default is case-insensitive) |
 | `-c` | `--context` | `<int>` | `0` | Lines of context to include before and after each match |
 | `-g` | `--globs` | `<patterns>` | None | Comma- or semicolon-separated filename globs (e.g. `"*.cs,*.json"`) |
 | `-h` | `--hidden` | *(flag)* | `false` | Include dotfiles and hidden files/directories (still skips `.git`, `.vs`, `.idea`, `.vscode`) |

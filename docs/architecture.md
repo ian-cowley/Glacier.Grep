@@ -7,6 +7,16 @@
 ## Pipeline Overview
 
 ```mermaid
+%%{init: {'theme': 'base', 'themeVariables': {
+  'background': '#0f1014',
+  'primaryColor': '#181a20',
+  'primaryTextColor': '#e5e7eb',
+  'primaryBorderColor': '#06b6d4',
+  'lineColor': '#8b93a3',
+  'secondaryColor': '#131419',
+  'tertiaryColor': '#1e2028',
+  'fontFamily': 'Inter, Segoe UI, sans-serif'
+}}}%%
 flowchart LR
     Trav["DirectoryTraverser + GitIgnoreCompiler"] -->|FileSearchTask| Chan["Bounded Channel (cap 2048)"]
     Chan --> Workers["N Worker Tasks (ProcessorCount)"]
