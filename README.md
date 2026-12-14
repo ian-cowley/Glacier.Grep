@@ -2,7 +2,7 @@
 
 # Glacier.Grep
 
-[![CI](https://github.com/ian-cowley/Glacier.Grep/actions/workflows/dotnet.yml/badge.svg)](https://github.com/ian-cowley/Glacier.Grep/actions/workflows/dotnet.yml)
+[![CI](https://github.com/ian-cowley/Glacier.Grep/actions/workflows/publish-nuget.yml/badge.svg)](https://github.com/ian-cowley/Glacier.Grep/actions/workflows/publish-nuget.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-0891b2.svg)](LICENSE)
 [![.NET 10+](https://img.shields.io/badge/.NET-10%2B-512bd4.svg)](https://dotnet.microsoft.com/)
 [![Native AOT](https://img.shields.io/badge/Native%20AOT-Ready-brightgreen.svg)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)
