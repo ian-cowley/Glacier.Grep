@@ -14,7 +14,16 @@ namespace Glacier.Grep.Host
             // If run with --mcp or no arguments, run as MCP server
             if (args.Length == 0 || args.Contains("--mcp", StringComparer.OrdinalIgnoreCase))
             {
-                var server = new McpServer();
+                string? allowedRoot = null;
+                for (int i = 0; i < args.Length - 1; i++)
+                {
+                    if (args[i].Equals("--root", StringComparison.OrdinalIgnoreCase))
+                    {
+                        allowedRoot = args[i + 1];
+                        break;
+                    }
+                }
+                var server = new McpServer(Console.OpenStandardInput(), Console.OpenStandardOutput(), allowedRoot);
                 Console.Error.WriteLine("Glacier.Grep MCP Server started.");
                 Console.Error.WriteLine("Listening for JSON-RPC on stdin...");
                 await server.RunAsync();

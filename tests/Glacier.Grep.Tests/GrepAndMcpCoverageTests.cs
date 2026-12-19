@@ -64,7 +64,7 @@ public class GrepAndMcpCoverageTests
             using var input = new MemoryStream(Encoding.UTF8.GetBytes(requests));
             using var output = new MemoryStream();
 
-            var server = new McpServer(input, output);
+            var server = new McpServer(input, output, tempDir);
             await server.RunAsync();
 
             output.Position = 0;

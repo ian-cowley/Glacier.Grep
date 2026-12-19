@@ -179,6 +179,13 @@ namespace Glacier.Grep
             if (!normalizedFullPath.StartsWith(DirectoryPath, StringComparison.OrdinalIgnoreCase))
                 return null;
 
+            if (DirectoryPath.Length > 0 &&
+                normalizedFullPath.Length > DirectoryPath.Length &&
+                normalizedFullPath[DirectoryPath.Length] != '/')
+            {
+                return null;
+            }
+
             int relStart = DirectoryPath.Length;
             if (relStart < normalizedFullPath.Length && normalizedFullPath[relStart] == '/')
                 relStart++;

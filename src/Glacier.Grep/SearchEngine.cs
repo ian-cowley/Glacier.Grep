@@ -22,7 +22,16 @@ namespace Glacier.Grep
     /// </summary>
     public class SearchEngine
     {
+        private const int MaxLineBufferBytes = 64 * 1024 * 1024;
         private readonly string _rootDir;
+
+        private static void WriteLineBufferBounded(ArrayBufferWriter<byte> buffer, ReadOnlySpan<byte> data)
+        {
+            int remaining = MaxLineBufferBytes - buffer.WrittenCount;
+            if (remaining <= 0)
+                return;
+            buffer.Write(data.Length <= remaining ? data : data.Slice(0, remaining));
+        }
 
         public SearchEngine(string rootDir)
         {
@@ -170,6 +179,20 @@ namespace Glacier.Grep
         {
             if (!isRegex)
             {
+                if (!caseSensitive && !System.Text.Ascii.IsValid(query))
+                {
+                    var ciRegex = new Regex(
+                        Regex.Escape(query),
+                        RegexOptions.Multiline | RegexOptions.NonBacktracking | RegexOptions.IgnoreCase);
+                    return new SearchPlan(
+                        RegexPatternClass.FullRegex,
+                        Array.Empty<byte>(),
+                        Array.Empty<byte>(),
+                        null,
+                        null,
+                        ciRegex);
+                }
+
                 byte[] primary = Encoding.UTF8.GetBytes(query);
                 AsciiIgnoreCaseMatcher? primaryMatcher = (!caseSensitive && primary.Length > 0)
                     ? new AsciiIgnoreCaseMatcher(primary)
@@ -509,7 +532,7 @@ namespace Glacier.Grep
                 {
                     context.OpenLineBuffer ??= new ArrayBufferWriter<byte>();
                     ReadOnlySpan<byte> seg = fileData.Slice(overlap, logicalEndIndex - overlap);
-                    context.OpenLineBuffer.Write(seg);
+                    WriteLineBufferBounded(context.OpenLineBuffer, seg);
                     context.OpenLineCharCount += GetUtf16CharCount(seg);
                 }
                 else if (hasNewTrailingOpenLine)
@@ -567,7 +590,7 @@ namespace Glacier.Grep
                 context.OpenLineBuffer ??= new ArrayBufferWriter<byte>();
                 if (openLineEndInChunk > overlap)
                 {
-                    context.OpenLineBuffer.Write(fileData.Slice(overlap, openLineEndInChunk - overlap));
+                    WriteLineBufferBounded(context.OpenLineBuffer, fileData.Slice(overlap, openLineEndInChunk - overlap));
                 }
 
                 if (!openLineClosesHere)
@@ -1376,7 +1399,7 @@ namespace Glacier.Grep
                     if (continuesOpenLine && !openLineClosesHere)
                     {
                         context.OpenLineBuffer ??= new ArrayBufferWriter<byte>();
-                        context.OpenLineBuffer.Write(fileData.Slice(overlap, logicalEndIndex - overlap));
+                        WriteLineBufferBounded(context.OpenLineBuffer, fileData.Slice(overlap, logicalEndIndex - overlap));
                         context.OpenLineCharCount += (logicalEndChar - logicalStartChar);
                     }
                     else if (hasNewTrailingOpenLine)
@@ -1648,7 +1671,7 @@ namespace Glacier.Grep
                             (contextLines > 0 && (context.PartialLineBuffer?.WrittenCount ?? 0) + segment.Length <= MaxContextPartialLineBytes))
                         {
                             context.PartialLineBuffer ??= new ArrayBufferWriter<byte>();
-                            context.PartialLineBuffer.Write(segment);
+                            WriteLineBufferBounded(context.PartialLineBuffer, segment);
                             if (context.PartialLineMatched)
                             {
                                 context.PendingContextBefore = null;
@@ -1763,7 +1786,7 @@ namespace Glacier.Grep
                         {
                             context.PartialLineBuffer ??= new ArrayBufferWriter<byte>();
                             context.PartialLineBuffer.Clear();
-                            context.PartialLineBuffer.Write(prefix);
+                            WriteLineBufferBounded(context.PartialLineBuffer, prefix);
                             context.PendingContextBefore = contextLines > 0
                                 ? GetContextBeforeWithCarry(fileData, offset, minLookbackOffset, contextLines, context, chunkStartOffset)
                                 : null;
@@ -1772,7 +1795,7 @@ namespace Glacier.Grep
                         {
                             context.PartialLineBuffer ??= new ArrayBufferWriter<byte>();
                             context.PartialLineBuffer.Clear();
-                            context.PartialLineBuffer.Write(prefix);
+                            WriteLineBufferBounded(context.PartialLineBuffer, prefix);
                             context.PendingContextBefore = null;
                         }
                         else
@@ -2006,7 +2029,7 @@ namespace Glacier.Grep
             context.OpenLineBuffer ??= new ArrayBufferWriter<byte>();
             context.OpenLineBuffer.Clear();
             ReadOnlySpan<byte> tail = fileData.Slice(newOpenLineStart, logicalEndIndex - newOpenLineStart);
-            context.OpenLineBuffer.Write(tail);
+            WriteLineBufferBounded(context.OpenLineBuffer, tail);
             context.OpenLineCharCount = GetUtf16CharCount(tail);
             context.OpenLineContextBefore = contextBefore;
         }
@@ -2031,7 +2054,7 @@ namespace Glacier.Grep
             context.OpenLineBuffer ??= new ArrayBufferWriter<byte>();
             if (openLineEndInChunk > overlap)
             {
-                context.OpenLineBuffer.Write(fileData.Slice(overlap, openLineEndInChunk - overlap));
+                WriteLineBufferBounded(context.OpenLineBuffer, fileData.Slice(overlap, openLineEndInChunk - overlap));
             }
 
             fullLineContent = DecodeTrimmedLine(context.OpenLineBuffer.WrittenSpan);
