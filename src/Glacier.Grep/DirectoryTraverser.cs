@@ -13,6 +13,7 @@ namespace Glacier.Grep
     public class DirectoryTraverser
     {
         private readonly string _rootDir;
+        private readonly string _canonicalRootWithSep;
         private readonly bool _searchHidden;
         private readonly int? _maxDepth;
         private readonly Dictionary<string, List<GitIgnoreFile>> _ignoreFileCache = new(StringComparer.OrdinalIgnoreCase);
@@ -21,10 +22,97 @@ namespace Glacier.Grep
 
         public DirectoryTraverser(string rootDir, bool searchHidden = false, int? maxDepth = null)
         {
-            _rootDir = Path.GetFullPath(rootDir).Replace('\\', '/');
+            string fullRoot = Path.GetFullPath(rootDir);
+            string canonicalRoot = ResolvePathSymlinksRootDown(fullRoot);
+            _canonicalRootWithSep = canonicalRoot.EndsWith(Path.DirectorySeparatorChar)
+                ? canonicalRoot
+                : canonicalRoot + Path.DirectorySeparatorChar;
+            _rootDir = fullRoot.Replace('\\', '/');
             _searchHidden = searchHidden;
             _maxDepth = maxDepth;
             LoadDirectoryIgnoreFiles(_rootDir);
+        }
+
+        /// <summary>
+        /// Resolves symlinks segment-by-segment from the volume root downward without ever invoking
+        /// <c>ResolveLinkTarget</c> on a Windows volume root (e.g. <c>C:\</c>) or Unix root (<c>/</c>).
+        /// </summary>
+        public static bool TryResolvePathSymlinksRootDown(string fullPath, out string resolvedPath)
+        {
+            resolvedPath = string.Empty;
+            string? root = Path.GetPathRoot(fullPath);
+            if (string.IsNullOrEmpty(root))
+            {
+                resolvedPath = fullPath;
+                return true;
+            }
+
+            string remainder = fullPath[root.Length..];
+            if (string.IsNullOrEmpty(remainder))
+            {
+                resolvedPath = root;
+                return true;
+            }
+
+            string current = root;
+            string[] segments = remainder.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
+            foreach (string segment in segments)
+            {
+                string candidate = Path.Combine(current, segment);
+                try
+                {
+                    if (Directory.Exists(candidate))
+                    {
+                        var di = new DirectoryInfo(candidate);
+                        if ((di.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            FileSystemInfo? target = di.ResolveLinkTarget(returnFinalTarget: true);
+                            if (target is null)
+                                return false;
+                            candidate = target.FullName;
+                        }
+                    }
+                    else if (File.Exists(candidate))
+                    {
+                        var fi = new FileInfo(candidate);
+                        if ((fi.Attributes & FileAttributes.ReparsePoint) != 0)
+                        {
+                            FileSystemInfo? target = fi.ResolveLinkTarget(returnFinalTarget: true);
+                            if (target is null)
+                                return false;
+                            candidate = target.FullName;
+                        }
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // Fail closed on ELOOP, broken targets, or unreadable reparse points.
+                    return false;
+                }
+                current = candidate;
+            }
+
+            resolvedPath = Path.GetFullPath(current);
+            return true;
+        }
+
+        public static string ResolvePathSymlinksRootDown(string fullPath) =>
+            TryResolvePathSymlinksRootDown(fullPath, out string resolved)
+                ? resolved
+                : throw new IOException($"Could not safely resolve symbolic links in path '{fullPath}'.");
+
+        private bool IsTargetInsideRoot(string entryFullPath)
+        {
+            if (!TryResolvePathSymlinksRootDown(entryFullPath, out string canonical))
+                return false;
+
+            StringComparison cmp = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+            string canonicalRootNoSep = _canonicalRootWithSep.Length > 1
+                ? _canonicalRootWithSep.TrimEnd(Path.DirectorySeparatorChar)
+                : _canonicalRootWithSep;
+            return canonical.Equals(canonicalRootNoSep, cmp) || canonical.StartsWith(_canonicalRootWithSep, cmp);
         }
 
         private void LoadDirectoryIgnoreFiles(string dirPath)
@@ -92,33 +180,43 @@ namespace Glacier.Grep
                 return false;
             }
 
+            // Confine symlinks to the search root so out-of-tree links cannot escape.
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+            {
+                if (!IsTargetInsideRoot(entry.ToFullPath()))
+                    return false;
+            }
+
             // Normalize path using stack-allocated span
             ReadOnlySpan<char> dir = entry.Directory;
             int totalLen = dir.Length + 1 + fileName.Length;
             char[]? rented = null;
-            Span<char> pathBuffer = totalLen <= 1024 ? stackalloc char[1024] : (rented = System.Buffers.ArrayPool<char>.Shared.Rent(totalLen));
-            Span<char> normalizedPath = pathBuffer.Slice(0, totalLen);
-
-            dir.CopyTo(normalizedPath);
-            normalizedPath[dir.Length] = '/';
-            fileName.CopyTo(normalizedPath.Slice(dir.Length + 1));
-
-            for (int i = 0; i < dir.Length; i++)
+            try
             {
-                if (normalizedPath[i] == '\\')
+                Span<char> pathBuffer = totalLen <= 1024 ? stackalloc char[1024] : (rented = System.Buffers.ArrayPool<char>.Shared.Rent(totalLen));
+                Span<char> normalizedPath = pathBuffer.Slice(0, totalLen);
+
+                dir.CopyTo(normalizedPath);
+                normalizedPath[dir.Length] = '/';
+                fileName.CopyTo(normalizedPath.Slice(dir.Length + 1));
+
+                for (int i = 0; i < dir.Length; i++)
                 {
-                    normalizedPath[i] = '/';
+                    if (normalizedPath[i] == '\\')
+                    {
+                        normalizedPath[i] = '/';
+                    }
+                }
+
+                return !IsIgnored(normalizedPath, isDirectory: false);
+            }
+            finally
+            {
+                if (rented != null)
+                {
+                    System.Buffers.ArrayPool<char>.Shared.Return(rented);
                 }
             }
-
-            bool ignored = IsIgnored(normalizedPath, isDirectory: false);
-
-            if (rented != null)
-            {
-                System.Buffers.ArrayPool<char>.Shared.Return(rented);
-            }
-
-            return !ignored;
         }
 
         private bool ShouldRecurseEntry(ref FileSystemEntry entry)
@@ -149,69 +247,73 @@ namespace Glacier.Grep
                 return false;
             }
 
+            // Confine symlinked directories to the search root so regular files inside them cannot escape.
+            if ((entry.Attributes & FileAttributes.ReparsePoint) != 0 && !IsTargetInsideRoot(entry.ToFullPath()))
+            {
+                return false;
+            }
+
             // Normalize path using stack-allocated span
             ReadOnlySpan<char> dir = entry.Directory;
             int totalLen = dir.Length + 1 + dirName.Length;
             char[]? rented = null;
-            Span<char> pathBuffer = totalLen <= 1024 ? stackalloc char[1024] : (rented = System.Buffers.ArrayPool<char>.Shared.Rent(totalLen));
-            Span<char> normalizedPath = pathBuffer.Slice(0, totalLen);
-
-            dir.CopyTo(normalizedPath);
-            normalizedPath[dir.Length] = '/';
-            dirName.CopyTo(normalizedPath.Slice(dir.Length + 1));
-
-            for (int i = 0; i < dir.Length; i++)
+            try
             {
-                if (normalizedPath[i] == '\\')
-                {
-                    normalizedPath[i] = '/';
-                }
-            }
+                Span<char> pathBuffer = totalLen <= 1024 ? stackalloc char[1024] : (rented = System.Buffers.ArrayPool<char>.Shared.Rent(totalLen));
+                Span<char> normalizedPath = pathBuffer.Slice(0, totalLen);
 
-            // Evaluate recursion depth
-            if (_maxDepth.HasValue)
-            {
-                int relStart = _rootDir.Length;
-                if (relStart < normalizedPath.Length && normalizedPath[relStart] == '/')
-                    relStart++;
-                
-                ReadOnlySpan<char> relPath = normalizedPath.Slice(relStart);
-                int depth = 0;
-                if (!relPath.IsEmpty)
+                dir.CopyTo(normalizedPath);
+                normalizedPath[dir.Length] = '/';
+                dirName.CopyTo(normalizedPath.Slice(dir.Length + 1));
+
+                for (int i = 0; i < dir.Length; i++)
                 {
-                    depth = 1;
-                    for (int i = 0; i < relPath.Length; i++)
+                    if (normalizedPath[i] == '\\')
                     {
-                        if (relPath[i] == '/')
-                            depth++;
+                        normalizedPath[i] = '/';
                     }
                 }
 
-                if (depth > _maxDepth.Value)
+                // Evaluate recursion depth
+                if (_maxDepth.HasValue)
                 {
-                    if (rented != null) System.Buffers.ArrayPool<char>.Shared.Return(rented);
+                    int relStart = _rootDir.Length;
+                    if (relStart < normalizedPath.Length && normalizedPath[relStart] == '/')
+                        relStart++;
+
+                    ReadOnlySpan<char> relPath = normalizedPath.Slice(relStart);
+                    int depth = 0;
+                    if (!relPath.IsEmpty)
+                    {
+                        depth = 1;
+                        for (int i = 0; i < relPath.Length; i++)
+                        {
+                            if (relPath[i] == '/')
+                                depth++;
+                        }
+                    }
+
+                    if (depth > _maxDepth.Value)
+                        return false;
+                }
+
+                // Evaluate ignore rules for this directory
+                if (IsIgnored(normalizedPath, isDirectory: true))
                     return false;
+
+                // Dynamically load nested ignore files in this directory
+                string fullPath = normalizedPath.ToString();
+                LoadDirectoryIgnoreFiles(fullPath);
+
+                return true;
+            }
+            finally
+            {
+                if (rented != null)
+                {
+                    System.Buffers.ArrayPool<char>.Shared.Return(rented);
                 }
             }
-
-            // Evaluate ignore rules for this directory
-            bool ignored = IsIgnored(normalizedPath, isDirectory: true);
-            if (ignored)
-            {
-                if (rented != null) System.Buffers.ArrayPool<char>.Shared.Return(rented);
-                return false;
-            }
-
-            // Dynamically load nested ignore files in this directory
-            string fullPath = normalizedPath.ToString();
-            LoadDirectoryIgnoreFiles(fullPath);
-
-            if (rented != null)
-            {
-                System.Buffers.ArrayPool<char>.Shared.Return(rented);
-            }
-
-            return true;
         }
 
         private static ReadOnlySpan<char> GetDirectoryPart(ReadOnlySpan<char> path)

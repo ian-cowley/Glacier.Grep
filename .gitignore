@@ -41,6 +41,30 @@ brain/
 scratch/
 
 # Secrets & local configuration (Zero Secrets Policy)
+.env
+.env.*
+!.env.example
+.vault_pass
+*.vault
+*.pem
+*.key
+*.pfx
+*.p12
+*.cer
+*.crt
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+id_ecdsa
+*secret*
 appsettings*.json
+appsettings.*.local.json
+appsettings.Secrets.json
 !appsettings.template.json
 *.env*
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3

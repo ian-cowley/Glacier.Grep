@@ -21,23 +21,31 @@ namespace Glacier.Grep.Host.Mcp
         private readonly StreamReader _reader;
         private readonly StreamWriter _writer;
         private readonly string? _logPath;
+        private readonly string _allowedRoot;
 
         public McpServer()
-            : this(Console.OpenStandardInput(), Console.OpenStandardOutput())
+            : this(Console.OpenStandardInput(), Console.OpenStandardOutput(), ResolveDefaultRoot())
         {
         }
 
-        public McpServer(Stream input, Stream output)
+        public McpServer(Stream input, Stream output, string? allowedRoot = null)
         {
             ArgumentNullException.ThrowIfNull(input);
             ArgumentNullException.ThrowIfNull(output);
 
             string? configuredLog = Environment.GetEnvironmentVariable("GLACIER_GREP_MCP_LOG");
             _logPath = string.IsNullOrWhiteSpace(configuredLog) ? null : configuredLog;
+            _allowedRoot = Path.GetFullPath(string.IsNullOrWhiteSpace(allowedRoot) ? ResolveDefaultRoot() : allowedRoot);
             Log("Grep MCP Server instance starting up.");
 
             _reader = new StreamReader(input, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 4096, leaveOpen: true);
             _writer = new StreamWriter(output, new UTF8Encoding(false), bufferSize: 4096, leaveOpen: true) { AutoFlush = true, NewLine = "\n" };
+        }
+
+        private static string ResolveDefaultRoot()
+        {
+            string? envRoot = Environment.GetEnvironmentVariable("GLACIER_GREP_ALLOWED_ROOT");
+            return string.IsNullOrWhiteSpace(envRoot) ? Directory.GetCurrentDirectory() : envRoot;
         }
 
         private static string ResolveServerVersion()
@@ -202,7 +210,7 @@ namespace Glacier.Grep.Host.Mcp
                 new McpToolDefinition
                 {
                     Name = "search_grep",
-                    Description = "Searches directory files utilizing SIMD pre-filtering or span-based Regex matching.",
+                    Description = "Searches directory files using SIMD pre-filtering or span-based Regex matching.",
                     InputSchema = new McpInputSchema
                     {
                         Type = "object",
@@ -211,7 +219,7 @@ namespace Glacier.Grep.Host.Mcp
                             ["query"] = new() { Type = "string", Description = "The search query (literal string or regex pattern)." },
                             ["path"] = new() { Type = "string", Description = "Base directory to search in. Defaults to current workspace root." },
                             ["isRegex"] = new() { Type = "boolean", Description = "Whether the query is a regular expression. Default: false." },
-                            ["caseSensitive"] = new() { Type = "boolean", Description = "Whether to perform case-sensitive search. Default: false." },
+                            ["caseSensitive"] = new() { Type = "boolean", Description = "Whether to run a case-sensitive search. Default: false." },
                             ["contextLines"] = new() { Type = "integer", Description = "Lines of context before/after matches. Default: 2." },
                             ["fileGlobs"] = new()
                             {
@@ -230,7 +238,7 @@ namespace Glacier.Grep.Host.Mcp
             ]
         };
 
-        private static async Task<McpToolResponse> HandleToolCallAsync(JsonElement parameters)
+        private async Task<McpToolResponse> HandleToolCallAsync(JsonElement parameters)
         {
             if (!parameters.TryGetProperty("name", out JsonElement nameElem) ||
                 nameElem.ValueKind != JsonValueKind.String ||
@@ -258,13 +266,16 @@ namespace Glacier.Grep.Host.Mcp
             }
 
             string query = queryElem.GetString() ?? throw new McpInvalidParamsException("Invalid params: 'query' must be a string.");
-            string searchDir = GetOptionalNullableString(arguments, "path") is { Length: > 0 } configuredPath
-                ? configuredPath
-                : Directory.GetCurrentDirectory();
+            string? requestedPath = GetOptionalNullableString(arguments, "path");
+            string searchDir = ResolveConfinedSearchDir(requestedPath, _allowedRoot);
 
             bool isRegex = GetOptionalBoolean(arguments, "isRegex", defaultValue: false);
             bool caseSensitive = GetOptionalBoolean(arguments, "caseSensitive", defaultValue: false);
             int contextLines = GetOptionalNonNegativeInt32(arguments, "contextLines", defaultValue: 2);
+            if (contextLines > 200)
+            {
+                throw new McpInvalidParamsException("Invalid params: 'contextLines' must be <= 200.");
+            }
             bool searchHidden = GetOptionalBoolean(arguments, "searchHidden", defaultValue: false);
             bool searchBinary = GetOptionalBoolean(arguments, "searchBinary", defaultValue: false);
             bool invertMatch = GetOptionalBoolean(arguments, "invertMatch", defaultValue: false);
@@ -307,6 +318,40 @@ namespace Glacier.Grep.Host.Mcp
 
             string resultsJson = JsonSerializer.Serialize(matches, McpJsonContext.Default.ListSearchResult);
             return CreateToolResponse(resultsJson);
+        }
+
+        internal static string ResolveConfinedSearchDir(string? requestedPath, string allowedRoot)
+        {
+            if (!DirectoryTraverser.TryResolvePathSymlinksRootDown(Path.GetFullPath(allowedRoot), out string canonicalRoot))
+            {
+                throw new McpInvalidParamsException("Invalid params: configured workspace root could not be resolved safely.");
+            }
+            string rootWithSep = canonicalRoot.EndsWith(Path.DirectorySeparatorChar)
+                ? canonicalRoot
+                : canonicalRoot + Path.DirectorySeparatorChar;
+
+            string candidate = string.IsNullOrWhiteSpace(requestedPath)
+                ? canonicalRoot
+                : (Path.IsPathRooted(requestedPath)
+                    ? Path.GetFullPath(requestedPath)
+                    : Path.GetFullPath(Path.Combine(canonicalRoot, requestedPath)));
+
+            if (!DirectoryTraverser.TryResolvePathSymlinksRootDown(candidate, out string canonicalCandidate))
+            {
+                throw new McpInvalidParamsException("Invalid params: 'path' could not be resolved safely.");
+            }
+            StringComparison cmp = OperatingSystem.IsWindows()
+                ? StringComparison.OrdinalIgnoreCase
+                : StringComparison.Ordinal;
+
+            bool isExactRoot = canonicalCandidate.Equals(canonicalRoot, cmp);
+            bool isUnderRoot = canonicalCandidate.StartsWith(rootWithSep, cmp);
+            if (!isExactRoot && !isUnderRoot)
+            {
+                throw new McpInvalidParamsException("Invalid params: 'path' escapes the configured workspace root.");
+            }
+
+            return canonicalCandidate;
         }
 
         private static string? GetOptionalNullableString(JsonElement arguments, string propertyName)

@@ -116,7 +116,7 @@ public class GrepEdgeCaseTests : IDisposable
         using var input = new MemoryStream(Encoding.UTF8.GetBytes(requests));
         using var output = new MemoryStream();
 
-        var server = new Glacier.Grep.Host.Mcp.McpServer(input, output);
+        var server = new Glacier.Grep.Host.Mcp.McpServer(input, output, _tempDir);
         await server.RunAsync();
 
         string[] lines = Encoding.UTF8.GetString(output.ToArray()).Split('\n', StringSplitOptions.RemoveEmptyEntries);
