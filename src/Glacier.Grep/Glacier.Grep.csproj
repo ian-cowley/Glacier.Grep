@@ -3,8 +3,9 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <Version>1.1.1</Version>
-    <PackageReleaseNotes>v1.1.1: Fixed multi-chunk regex overlap deduplication and newline chunk alignment.</PackageReleaseNotes>
+    <Version>1.2.0</Version>
+    <PackageReleaseNotes>v1.2.0: Added zero-spawn GitHeadDeltaCache (.git/HEAD + packed-refs cache invalidator).
+v1.1.1: Fixed multi-chunk regex overlap deduplication and newline chunk alignment.</PackageReleaseNotes>
     <PackageId>Glacier.Grep</PackageId>
     <IsAotCompatible>true</IsAotCompatible>
     <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
