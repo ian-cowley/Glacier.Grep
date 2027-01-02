@@ -2,6 +2,10 @@
 
 All notable changes to `Glacier.Grep` are documented here.
 
+## v1.2.0 (2026-12-30)
+
+- Added zero-spawn `GitHeadDeltaCache` (`.git/HEAD` + `packed-refs` cache invalidator) (`PR #16`).
+
 ## v1.1.1
 
 - Fixed multi-chunk regex overlap deduplication across `HybridIoDispatcher` seams.
